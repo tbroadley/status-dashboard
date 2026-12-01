@@ -12,6 +12,9 @@ logger = logging.getLogger(__name__)
 
 # `aws sso login` waits for the user to approve the sign-in in the browser.
 LOGIN_TIMEOUT_SECONDS = 300
+# Credentials that look expired are reloaded and tried once more after this
+# long, before any sign-in: usually another process was renewing them.
+RECHECK_AFTER_SECONDS = 2
 # After a sign-in that failed or was ignored, wait this long before opening
 # the browser again, so a dashboard left alone doesn't keep opening tabs.
 RETRY_AFTER_SECONDS = 15 * 60

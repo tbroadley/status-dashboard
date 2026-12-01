@@ -805,20 +805,44 @@ class StatusDashboard(App[None]):
             try:
                 return await asyncio.to_thread(function, *args, **kwargs)
             except SignInRequired:
-                if not await self._aws_sign_in():
-                    raise
-                # The request failed before reaching S3, so it is safe to repeat.
-                return await asyncio.to_thread(function, *args, **kwargs)
+                # Usually not a real expiry: another process renewed the shared
+                # SSO token at the same moment, or the network wasn't up yet
+                # after a wake. The store reloads credentials on the next
+                # request, so try that before asking for a sign-in. The
+                # request failed before reaching S3, so it is safe to repeat.
+                await asyncio.sleep(aws_login.RECHECK_AFTER_SECONDS)
+                try:
+                    return await asyncio.to_thread(function, *args, **kwargs)
+                except SignInRequired:
+                    if not await self._aws_sign_in():
+                        raise
+                    return await asyncio.to_thread(function, *args, **kwargs)
         except (StoreError, OSError) as error:
             message = (
                 str(error)
                 if isinstance(error, StoreError)
                 else "Local task storage I/O failed."
             )
-            logging.getLogger(__name__).warning("Task storage: %s", message)
-            self.notify(
-                message, title="Task storage unavailable", severity="error", timeout=10
+            # Only the error's type and AWS code: its text can name the bucket.
+            cause = error.__cause__ or error
+            response = cast(
+                "dict[str, dict[str, object]]", getattr(cause, "response", {})
             )
+            code = response.get("Error", {}).get("Code", "")
+            logging.getLogger(__name__).warning(
+                "Task storage: %s (%s)",
+                message,
+                " ".join(filter(None, [type(cause).__name__, str(code)])),
+            )
+            # With the display asleep nobody can act on a toast, and it would
+            # still be on screen, long out of date, when the machine wakes.
+            if await asyncio.to_thread(aws_login.user_present):
+                self.notify(
+                    message,
+                    title="Task storage unavailable",
+                    severity="error",
+                    timeout=10,
+                )
             return None
 
     async def _aws_sign_in(self) -> bool:

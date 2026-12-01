@@ -49,6 +49,7 @@ class GatedS3(FakeS3):
         super().__init__(rows)
         self.gates: dict[str, CallGate] = {}
         self.fail_writes: bool = False
+        self.fail_once: bool = False
         self.lock: threading.Lock = threading.Lock()
         self.active_writes: int = 0
         self.max_active_writes: int = 0
@@ -67,6 +68,8 @@ class GatedS3(FakeS3):
         try:
             response = super().get_object(**kwargs)
         except Exception:
+            if self.fail_once:
+                self.fail = None
             self._pause("get")
             raise
         self._pause("get")
@@ -608,6 +611,7 @@ class TestAwsSignIn(TaskUITest):
             return succeeds
 
         with (
+            patch("status_dashboard.app.aws_login.RECHECK_AFTER_SECONDS", 0),
             patch("status_dashboard.app.aws_login.sso_login", fake_login),
             patch(
                 "status_dashboard.app.aws_login.user_present",
@@ -672,7 +676,21 @@ class TestAwsSignIn(TaskUITest):
                 await self.refresh()
             self.assertEqual(logins, [1])
 
-    async def test_no_sign_in_starts_while_nobody_is_at_the_machine(self):
+    async def test_credentials_renewed_elsewhere_need_no_sign_in(self):
+        async with self.running(today_rows("A")):
+            self.s3.set_rows(today_rows("A", "B"))
+            self.s3.fail = client_error("ExpiredToken")
+            self.s3.fail_once = True
+            with (
+                self.sso_login(succeeds=True) as logins,
+                patch.object(self.app, "notify") as notify,
+            ):
+                await self.refresh()
+            self.assertEqual(logins, [])
+            self.assertEqual(self.shown(), ["A", "B"])
+            notify.assert_not_called()
+
+    async def test_nothing_happens_while_nobody_is_at_the_machine(self):
         async with self.running(today_rows("A")):
             self.s3.fail = client_error("ExpiredToken")
             with (
@@ -681,8 +699,7 @@ class TestAwsSignIn(TaskUITest):
             ):
                 await self.refresh()
             self.assertEqual(logins, [])
-            titles = [c.kwargs.get("title") for c in notify.call_args_list]
-            self.assertEqual(titles, ["Task storage unavailable"])
+            notify.assert_not_called()
             with self.sso_login(succeeds=True) as logins:
                 await self.refresh()
             self.assertEqual(logins, [1], "the skipped attempt starts no wait")

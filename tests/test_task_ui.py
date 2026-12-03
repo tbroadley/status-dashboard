@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from typing import final, override
 from unittest.mock import patch
 
+from botocore.exceptions import ReadTimeoutError
 from textual.widgets import Static
 
 from status_dashboard import aws_login, task_store
@@ -643,6 +644,16 @@ class TestAwsSignIn(TaskUITest):
             titles = [c.kwargs.get("title") for c in notify.call_args_list]
             self.assertIn("AWS sign-in expired", titles)
             self.assertNotIn("Task storage unavailable", titles)
+
+    async def test_connection_failure_reports_error_without_crashing(self):
+        async with self.running(today_rows("A")):
+            self.s3.fail = ReadTimeoutError(endpoint_url="https://example.invalid")
+            with patch.object(self.app, "notify") as notify:
+                await self.refresh()
+            titles = [c.kwargs.get("title") for c in notify.call_args_list]
+            self.assertIn("Task storage unavailable", titles)
+            self.assertEqual(self.shown(), ["A"])
+            self.s3.fail = None
 
     async def test_failed_sign_in_reports_error_and_is_not_retried_at_once(self):
         async with self.running(today_rows("A")) as pilot:

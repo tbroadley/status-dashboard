@@ -825,8 +825,10 @@ class StatusDashboard(App[None]):
             )
             # Only the error's type and AWS code: its text can name the bucket.
             cause = error.__cause__ or error
+            # botocore's connection errors carry `response = None`.
             response = cast(
-                "dict[str, dict[str, object]]", getattr(cause, "response", {})
+                "dict[str, dict[str, object]]",
+                getattr(cause, "response", None) or {},
             )
             code = response.get("Error", {}).get("Code", "")
             logging.getLogger(__name__).warning(

@@ -17,7 +17,9 @@ LOGIN_TIMEOUT_SECONDS = 300
 RECHECK_AFTER_SECONDS = 2
 # After a sign-in that failed or was ignored, wait this long before opening
 # the browser again, so a dashboard left alone doesn't keep opening tabs.
-RETRY_AFTER_SECONDS = 15 * 60
+RETRY_AFTER_SECONDS = 60 * 60
+# No keyboard or mouse input for this long means nobody is at the machine.
+PRESENT_WITHIN_SECONDS = 5 * 60
 
 
 def enabled() -> bool:
@@ -26,25 +28,57 @@ def enabled() -> bool:
     return raw.strip().lower() not in ("0", "false", "no", "off")
 
 
-def user_present() -> bool:
-    """Whether someone is likely at the machine to approve a sign-in.
-
-    On macOS the display is asleep while the machine is idle or briefly awake
-    with the lid closed. A login started then opens a browser tab nobody sees
-    and fails, so callers wait for the display to come back.
-    """
+def _core_graphics() -> ctypes.CDLL | None:
     if sys.platform != "darwin":
-        return True
+        return None
     try:
-        graphics = ctypes.CDLL(
+        return ctypes.CDLL(
             "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
         )
+    except OSError:
+        return None
+
+
+def _display_awake() -> bool:
+    """Whether the display is on (always true off macOS).
+
+    It is asleep while the machine is idle or briefly awake with the lid
+    closed.
+    """
+    graphics = _core_graphics()
+    if graphics is None:
+        return True
+    try:
         graphics.CGMainDisplayID.restype = ctypes.c_uint32
         graphics.CGDisplayIsAsleep.argtypes = [ctypes.c_uint32]
         graphics.CGDisplayIsAsleep.restype = ctypes.c_uint32
         return not graphics.CGDisplayIsAsleep(graphics.CGMainDisplayID())
-    except (OSError, AttributeError):
+    except AttributeError:
         return True
+
+
+def user_present() -> bool:
+    """Whether someone is likely at the machine to approve a sign-in.
+
+    On macOS that means the display is awake and there was keyboard or mouse
+    input in the last few minutes. A login started at any other time (machine
+    idle, locked, or briefly awake with the lid closed) opens a browser tab
+    nobody sees and fails, so callers wait for the user to come back.
+    """
+    if not _display_awake():
+        return False
+    graphics = _core_graphics()
+    if graphics is None:
+        return True
+    try:
+        seconds_since_input = graphics.CGEventSourceSecondsSinceLastEventType
+        # HID system state, any input event type.
+        seconds_since_input.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+        seconds_since_input.restype = ctypes.c_double
+        idle = float(seconds_since_input(1, 0xFFFFFFFF))  # pyright: ignore[reportAny]
+    except AttributeError:
+        return True
+    return idle < PRESENT_WITHIN_SECONDS
 
 
 async def sso_login() -> bool:

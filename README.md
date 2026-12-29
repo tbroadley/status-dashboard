@@ -28,7 +28,8 @@ A terminal dashboard for tracking PRs, tasks stored in S3, and Linear issues.
    When an SSO session expires, the dashboard runs `aws sso login` itself and posts a
    silent desktop notification; approve the sign-in in the browser and the request is retried.
    It first reloads credentials and retries, so a session renewed elsewhere needs no sign-in,
-   and it waits until the display is awake, so nothing opens while you are away:
+   and it waits until the display is awake and the keyboard or mouse was used in the
+   last few minutes, so nothing opens while you are away:
    ```bash
    uv sync
    uv run status-dashboard

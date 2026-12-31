@@ -139,6 +139,9 @@ def dashboard_env(s3: GatedS3) -> Iterator[None]:
         patch.object(StatusDashboard, "_check_for_updates"),
         patch.object(StatusDashboard, "_warm_task_store"),
         patch("status_dashboard.app.TODOIST_DUE_NOTIFICATIONS", False),
+        # The real check reads the display and input idle time of the machine
+        # running the tests; someone is there unless a test says otherwise.
+        patch("status_dashboard.app.aws_login.user_present", return_value=True),
     ):
         yield
 
